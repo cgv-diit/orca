@@ -1,0 +1,109 @@
+name: Load Skill Finalization Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      cleanup-suffix:
+        description: Exact 12-hex workflow-load suffix to clean instead of loading
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-artifacts-staging
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: cloud
+
+jobs:
+  load:
+    if: ${{ vars.STAGING_GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.STAGING_GCP_DEPLOY_SERVICE_ACCOUNT != '' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2204
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.STAGING_GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.STAGING_GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Require an awake database and reviewed serving revision
+        shell: bash
+        run: |
+          SQL_JSON="$(gcloud sql instances describe orca-cloud-staging-auth-db \
+            --project onorca-cloud-staging --format=json)"
+          jq -e '.settings.activationPolicy == "ALWAYS" and .state == "RUNNABLE"' \
+            <<< "${SQL_JSON}" >/dev/null || {
+              echo "Wake staging through Power Relay Staging before load." >&2
+              exit 1
+            }
+          SERVICE_JSON="$(gcloud run services describe orca-cloud-api-staging \
+            --project onorca-cloud-staging --region us-central1 --format=json)"
+          REVISION="$(jq -r '[.status.traffic[] | select((.percent // 0) > 0)]
+            | if length == 1 and .[0].percent == 100 then .[0].revisionName else empty end' \
+            <<< "${SERVICE_JSON}")"
+          [[ "${REVISION}" =~ ^orca-cloud-api-staging-[0-9]{5}-[a-z0-9]{3}$ ]]
+
+      - name: Run bounded concurrent 30-skill finalization wave
+        if: ${{ inputs.cleanup-suffix == '' }}
+        shell: bash
+        run: |
+          node dev/scripts/load-skill-finalization.mjs \
+            --api-origin https://cloud-api-staging.onorca.dev \
+            --auth-origin https://auth-staging.onorca.dev \
+            | tee "${RUNNER_TEMP}/skill-finalization-load.jsonl"
+          REPORT="$(tail -n 1 "${RUNNER_TEMP}/skill-finalization-load.jsonl")"
+          jq -e '.event == "skill_finalization_load_complete"
+            and .requests == 12 and .skillsPerBundle == 30
+            and (.succeeded + .saturated) == 12
+            and .latencyMs.p95 < 30000' <<< "${REPORT}" >/dev/null
+          echo "LOAD_START_TIME=$(jq -r '.startedAt' <<< "${REPORT}")" >> "${GITHUB_ENV}"
+          echo "LOAD_END_TIME=$(jq -r '.completedAt' <<< "${REPORT}")" >> "${GITHUB_ENV}"
+
+      - name: Require bounded Cloud Run and database utilization
+        if: ${{ inputs.cleanup-suffix == '' }}
+        shell: bash
+        run: |
+          node dev/scripts/read-skill-finalization-metrics.mjs \
+            --start-time "${LOAD_START_TIME}" \
+            --end-time "${LOAD_END_TIME}" \
+            | tee "${RUNNER_TEMP}/skill-finalization-metrics.jsonl"
+          REPORT="$(tail -n 1 "${RUNNER_TEMP}/skill-finalization-metrics.jsonl")"
+          jq -e '.event == "skill_finalization_metrics_complete"
+            and .metrics.requestLatencyP95Ms < 10000
+            and .metrics.apiCpuP95Percent < 85
+            and .metrics.apiMemoryP95Percent < 80
+            and .metrics.apiInstancesMax <= 5
+            and .metrics.databaseCpuMaxPercent < 70
+            and .metrics.databaseMemoryMaxPercent < 80
+            and .metrics.databaseConnectionsMax < 80' <<< "${REPORT}" >/dev/null
+
+      - name: Clean one exact failed load package set
+        if: ${{ inputs.cleanup-suffix != '' }}
+        env:
+          CLEANUP_SUFFIX: ${{ inputs.cleanup-suffix }}
+        shell: bash
+        run: |
+          [[ "${CLEANUP_SUFFIX}" =~ ^[a-f0-9]{12}$ ]]
+          node dev/scripts/load-skill-finalization.mjs \
+            --api-origin https://cloud-api-staging.onorca.dev \
+            --auth-origin https://auth-staging.onorca.dev \
+            --cleanup-suffix "${CLEANUP_SUFFIX}" \
+            | tee "${RUNNER_TEMP}/skill-finalization-cleanup.jsonl"
+          REPORT="$(tail -n 1 "${RUNNER_TEMP}/skill-finalization-cleanup.jsonl")"
+          jq -e '.event == "skill_finalization_load_cleanup_complete"
+            and .requests == 12 and (.deleted + .unavailable) == 12' \
+            <<< "${REPORT}" >/dev/null

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orca Share — Concept A: Single Column</title>
+<!--
+  CONCEPT A — "Single Column"
+  Built to read like the Orca desktop app in dark mode: quiet monochrome,
+  dense controls, hairline borders, Geist + SF Mono, real .dark tokens from
+  main.css (#0a0a0a canvas, #171717 panels, 3px ring focus, h-9 controls).
+  A slim app-style top bar carries the wordmark + a few quiet links; a single
+  minimal footer line — no marketing hero, grid, or multi-column footer.
+  No "Staging" label, no upload token (auth becomes the account login).
+
+  The Ready / Shared control toggles the two states — review aid only.
+-->
+<style>
+:root{
+  color-scheme:dark;
+  --background:#0a0a0a;--foreground:#fafafa;
+  --card:#171717;--card-foreground:#fafafa;
+  --popover:#171717;
+  --primary:#e5e5e5;--primary-foreground:#171717;
+  --secondary:#262626;--secondary-foreground:#fafafa;
+  --muted:#262626;--muted-foreground:#a1a1a1;
+  --accent:#404040;--accent-foreground:#fafafa;
+  --border:rgb(255 255 255 / 0.07);--input:rgb(255 255 255 / 0.15);--ring:#737373;
+  --success:#4ade80;
+  --radius:0.625rem;--radius-sm:calc(var(--radius)*0.6);--radius-md:calc(var(--radius)*0.8);--radius-lg:var(--radius);
+  --font-sans:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"SF Mono",SFMono-Regular,ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{min-height:100%;margin:0}
+body{background:var(--background);color:var(--foreground);font-family:var(--font-sans);letter-spacing:.01em;-webkit-font-smoothing:antialiased;font-size:14px;display:flex;flex-direction:column;min-height:100vh}
+a{color:inherit;text-decoration:none}
+
+/* slim app top bar */
+.topbar{position:sticky;top:0;z-index:50;height:48px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--background) 88%,transparent);backdrop-filter:blur(12px)}
+.topbar-in{max-width:1080px;margin:0 auto;height:100%;padding:0 18px;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.brand{display:flex;align-items:center;gap:8px}
+.brand .mark{display:grid;place-items:center;width:20px;height:20px;border-radius:var(--radius-sm);background:var(--primary);color:var(--primary-foreground);font-weight:700;font-size:11px}
+.brand .word{font-weight:600;font-size:13px;letter-spacing:.01em}
+.brand .sub{font-size:13px;color:var(--muted-foreground);margin-left:2px}
+.topnav{display:flex;align-items:center;gap:4px}
+.topnav a.lk{display:inline-flex;align-items:center;height:28px;padding:0 9px;border-radius:var(--radius-sm);font-size:13px;color:var(--muted-foreground)}
+.topnav a.lk:hover{background:var(--accent);color:var(--foreground)}
+.topnav a.ico{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--radius-sm);color:var(--muted-foreground)}
+.topnav a.ico:hover{background:var(--accent);color:var(--foreground)}.topnav a.ico svg{width:16px;height:16px}
+.topnav .div{width:1px;height:18px;background:var(--border);margin:0 5px}
+
+/* state toggle */
+.seg{display:inline-flex;padding:2px;gap:2px;background:var(--secondary);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.seg button{height:24px;padding:0 10px;border:0;background:transparent;color:var(--muted-foreground);font:inherit;font-size:12px;font-weight:500;border-radius:calc(var(--radius-sm) - 2px);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--foreground)}
+
+.main{flex:1;width:100%}
+.content{width:min(440px,100%);margin:0 auto;padding:44px 24px 56px}
+.eyebrow{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-foreground);margin:0 0 6px}
+.title{font-size:18px;font-weight:600;margin:0 0 5px;line-height:1.3}
+.subtitle{font-size:13px;color:var(--muted-foreground);margin:0 0 24px;line-height:1.45}
+
+.dropzone{display:grid;place-items:center;min-height:152px;padding:24px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--card);cursor:pointer;transition:border-color .15s,box-shadow .15s,background .15s}
+.dropzone:hover{border-color:color-mix(in srgb,var(--muted-foreground) 35%,var(--border))}
+.dropzone[data-active="true"]{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 50%,transparent)}
+.drop-inner{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px}
+.drop-badge{display:grid;place-items:center;width:40px;height:40px;border-radius:var(--radius-md);background:var(--secondary);color:var(--muted-foreground)}
+.drop-badge svg{width:20px;height:20px}
+.drop-primary{font-size:13px;font-weight:500}
+.drop-primary .link{text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--muted-foreground)}
+.drop-meta{font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground)}
+
+.filecard{display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--card)}
+.filecard .ext{display:grid;place-items:center;width:36px;height:36px;flex:none;border:1px solid var(--border);border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:10px;font-weight:500;letter-spacing:.02em;color:var(--muted-foreground)}
+.filecard .info{min-width:0;flex:1}
+.filecard .fname{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.filecard .fmeta{font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.icon-btn{flex:none;display:grid;place-items:center;width:32px;height:32px;border:0;background:transparent;border-radius:var(--radius-sm);color:var(--muted-foreground);cursor:pointer;transition:background .12s,color .12s}
+.icon-btn:hover{background:var(--accent);color:var(--foreground)}.icon-btn svg{width:16px;height:16px}
+
+.field{display:flex;flex-direction:column;gap:7px;margin-top:18px}
+label{font-size:13px;font-weight:500}
+input[type=text]{height:36px;width:100%;border:1px solid var(--input);border-radius:var(--radius-md);padding:0 12px;background:rgb(255 255 255 / .03);color:var(--foreground);font:inherit;font-size:13px;letter-spacing:.01em;transition:border-color .12s,box-shadow .12s}
+input::placeholder{color:color-mix(in srgb,var(--muted-foreground) 60%,transparent)}
+input:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 50%,transparent)}
+
+.actions{display:flex;gap:8px;align-items:center;margin-top:24px}
+.btn{height:36px;border:1px solid transparent;border-radius:var(--radius-md);padding:0 16px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .12s,border-color .12s,opacity .12s;white-space:nowrap}
+.btn svg{width:15px;height:15px}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}.btn-primary:hover{background:#fff}
+.btn-primary:disabled{opacity:.5;cursor:not-allowed}
+.btn-ghost{background:transparent;color:var(--foreground)}.btn-ghost:hover{background:var(--accent)}
+.btn-outline{background:transparent;border-color:var(--border);color:var(--foreground)}.btn-outline:hover{background:var(--accent);border-color:color-mix(in srgb,var(--muted-foreground) 35%,var(--border))}
+
+.status{min-height:18px;margin-top:14px;font-size:12px;color:var(--muted-foreground)}
+
+.result{margin-top:26px}
+.result-head{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.result-head .check{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:color-mix(in srgb,var(--success) 14%,transparent);color:var(--success)}
+.result-head .check svg{width:11px;height:11px}
+.result-head .t{font-size:13px;font-weight:600}
+.linklabel{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-foreground);margin-bottom:7px}
+.linkrow{display:flex;gap:8px}
+.linkbox{flex:1;min-width:0;display:flex;align-items:center;height:36px;padding:0 12px;border:1px solid var(--input);border-radius:var(--radius-md);background:var(--secondary);font-family:var(--font-mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kv{margin-top:18px;border-top:1px solid var(--border);padding-top:16px;display:flex;flex-direction:column;gap:11px}
+.kv div{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--muted-foreground)}
+.kv b{font-family:var(--font-mono);font-weight:500;color:var(--foreground)}
+.result-foot{margin-top:22px}
+
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="https://onorca.dev"><span class="mark">O</span><span class="word">Orca</span><span class="sub">Share</span></a>
+    <nav class="topnav">
+      <a class="lk" href="https://onorca.dev/docs">Docs</a>
+      <a class="ico" href="https://github.com/stablyai/orca" aria-label="GitHub"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.5 11.5 0 0 1 12 5.803c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.371.823 1.102.823 2.222 0 1.606-.014 2.898-.014 3.293 0 .322.216.694.825.576C20.565 22.092 24 17.595 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
+      <span class="div"></span>
+      <div class="seg" aria-label="Preview state">
+        <button id="m-ready" aria-pressed="true">Ready</button>
+        <button id="m-done" aria-pressed="false">Shared</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main class="main">
+  <div class="content">
+    <p class="eyebrow">New artifact</p>
+    <h1 class="title">Create a share link</h1>
+    <p class="subtitle">Upload one HTML or Markdown file. It opens on a public viewer link and expires automatically.</p>
+
+    <!-- READY -->
+    <div id="ready-block">
+      <label class="dropzone" id="dropzone" data-active="false">
+        <span class="drop-inner">
+          <span class="drop-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg></span>
+          <span class="drop-primary">Drop a file here, or <span class="link">browse</span></span>
+          <span class="drop-meta">.html .htm .md .markdown · up to 2 MiB</span>
+        </span>
+      </label>
+
+      <div class="filecard hide" id="filecard">
+        <span class="ext">HTML</span>
+        <span class="info"><div class="fname">quarterly-report.html</div><div class="fmeta">186 KiB · text/html</div></span>
+        <button class="icon-btn" title="Remove" id="removeFile" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+
+      <div class="field">
+        <label for="title">Title</label>
+        <input id="title" type="text" placeholder="Uses the file name by default" value="Quarterly report">
+      </div>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="share" type="button">Create share link</button>
+        <button class="btn btn-ghost" id="clear" type="button">Clear</button>
+      </div>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+    </div>
+
+    <!-- SHARED -->
+    <div id="done-block" class="hide">
+      <div class="filecard">
+        <span class="ext">HTML</span>
+        <span class="info"><div class="fname">quarterly-report.html</div><div class="fmeta">186 KiB · text/html</div></span>
+      </div>
+      <div class="result">
+        <div class="result-head">
+          <span class="check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+          <span class="t">Share link ready</span>
+        </div>
+        <div class="linklabel">Public viewer link</div>
+        <div class="linkrow">
+          <div class="linkbox">https://onorca.dev/a/k7m2qp</div>
+          <button class="btn btn-outline" id="copy" type="button">Copy</button>
+          <button class="btn btn-outline" type="button">Open</button>
+        </div>
+        <div class="kv">
+          <div><span>Title</span><b>Quarterly report</b></div>
+          <div><span>Slug</span><b>k7m2qp</b></div>
+          <div><span>Expires</span><b>in 7 days</b></div>
+        </div>
+        <div class="result-foot">
+          <button class="btn btn-primary" id="another" type="button">Upload another</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const q=s=>document.querySelector(s);
+  const ready=q('#ready-block'),done=q('#done-block');
+  const mReady=q('#m-ready'),mDone=q('#m-done');
+  function show(state){
+    const isDone=state==='done';
+    done.classList.toggle('hide',!isDone);
+    ready.classList.toggle('hide',isDone);
+    mDone.setAttribute('aria-pressed',String(isDone));
+    mReady.setAttribute('aria-pressed',String(!isDone));
+  }
+  mReady.addEventListener('click',()=>show('ready'));
+  mDone.addEventListener('click',()=>show('done'));
+
+  const dz=q('#dropzone'),fc=q('#filecard');
+  dz.addEventListener('dragover',e=>{e.preventDefault();dz.dataset.active='true';});
+  dz.addEventListener('dragleave',()=>dz.dataset.active='false');
+  dz.addEventListener('drop',e=>{e.preventDefault();dz.dataset.active='false';pick();});
+  dz.addEventListener('click',e=>{e.preventDefault();pick();});
+  function pick(){dz.classList.add('hide');fc.classList.remove('hide');}
+  q('#removeFile').addEventListener('click',()=>{fc.classList.add('hide');dz.classList.remove('hide');});
+  q('#clear').addEventListener('click',()=>{fc.classList.add('hide');dz.classList.remove('hide');});
+  q('#share').addEventListener('click',()=>show('done'));
+  q('#another').addEventListener('click',()=>show('ready'));
+  q('#copy').addEventListener('click',e=>{e.target.textContent='Copied';setTimeout(()=>e.target.textContent='Copy',1200);});
+})();
+</script>
+</body>
+</html>

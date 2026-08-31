@@ -1,0 +1,107 @@
+name: Recover Skill Object Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      package-id:
+        description: Exact active staging package ID
+        required: true
+        type: string
+      version-id:
+        description: Exact active staging version ID
+        required: true
+        type: string
+      expected-generation:
+        description: Database generation expected before recovery
+        required: true
+        type: string
+      mode:
+        description: Inspect only, or restore and transactionally repoint references
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - apply
+      confirmation:
+        description: Enter RESTORE_STAGING_SKILL_OBJECT for apply
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: relay-staging-mutation
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: cloud
+
+jobs:
+  recover:
+    if: ${{ vars.STAGING_GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.STAGING_GCP_DEPLOY_SERVICE_ACCOUNT != '' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2204
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.STAGING_GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.STAGING_GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Require an awake database and resolve the immutable serving image
+        shell: bash
+        run: |
+          SQL_JSON="$(gcloud sql instances describe orca-cloud-staging-auth-db \
+            --project onorca-cloud-staging --format=json)"
+          jq -e '.settings.activationPolicy == "ALWAYS" and .state == "RUNNABLE"' \
+            <<< "${SQL_JSON}" >/dev/null || {
+              echo "Wake staging through Power Relay Staging before recovery." >&2
+              exit 1
+            }
+          SERVICE_JSON="$(gcloud run services describe orca-cloud-api-staging \
+            --project onorca-cloud-staging --region us-central1 --format=json)"
+          REVISION="$(jq -r '[.status.traffic[] | select((.percent // 0) > 0)]
+            | if length == 1 and .[0].percent == 100 then .[0].revisionName else empty end' \
+            <<< "${SERVICE_JSON}")"
+          test -n "${REVISION}"
+          IMAGE="$(gcloud run revisions describe "${REVISION}" \
+            --project onorca-cloud-staging --region us-central1 \
+            --format='value(spec.containers[0].image)')"
+          [[ "${IMAGE}" =~ ^us-central1-docker\.pkg\.dev/onorca-cloud-staging/[a-z0-9-]+/[a-z0-9-]+@sha256:[a-f0-9]{64}$ ]]
+          echo "RECOVERY_IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Inspect or recover the exact generation
+        env:
+          RECOVERY_CONFIRMATION: ${{ inputs.confirmation || 'NONE' }}
+          RECOVERY_EXPECTED_GENERATION: ${{ inputs.expected-generation }}
+          RECOVERY_MODE: ${{ inputs.mode }}
+          RECOVERY_PACKAGE_ID: ${{ inputs.package-id }}
+          RECOVERY_VERSION_ID: ${{ inputs.version-id }}
+        run: >-
+          node dev/scripts/run-skill-recovery-job.mjs
+          --project onorca-cloud-staging
+          --region us-central1
+          --job orca-skill-recovery-staging-${{ github.run_id }}
+          --image "${RECOVERY_IMAGE}"
+          --service-account orca-cloud-staging-api@onorca-cloud-staging.iam.gserviceaccount.com
+          --cloudsql-instance onorca-cloud-staging:us-central1:orca-cloud-staging-auth-db
+          --database-secret orca-cloud-skills-database-url
+          --bucket onorca-cloud-staging-skill-packages
+          --package-id "${RECOVERY_PACKAGE_ID}"
+          --version-id "${RECOVERY_VERSION_ID}"
+          --expected-generation "${RECOVERY_EXPECTED_GENERATION}"
+          --mode "${RECOVERY_MODE}"
+          --exercise-staging false
+          --confirmation "${RECOVERY_CONFIRMATION}"

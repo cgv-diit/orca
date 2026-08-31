@@ -1,0 +1,115 @@
+name: Deploy Auth Production
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: production-cloud-sql-rollout
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: cloud
+
+jobs:
+  deploy:
+    runs-on: blacksmith-2vcpu-ubuntu-2204
+    environment: production
+    env:
+      ENVIRONMENT: production
+      GCP_PROJECT_ID: onorca-cloud
+      GCP_REGION: ${{ vars.PRODUCTION_GCP_REGION }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.PRODUCTION_GCP_APP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.PRODUCTION_GCP_APP_DEPLOY_SERVICE_ACCOUNT }}
+      SERVICE_NAME: orca-cloud-auth
+      AUTH_BASE_URL: https://login.onorca.dev
+      DESKTOP_CLIENT_ID: orca-desktop
+      SHARE_CLIENT_ID: orca-share
+      SHARE_REDIRECT_URIS: https://share.onorca.dev/
+      PROPELAUTH_AUTH_URL: https://auth.onorca.dev
+      PROPELAUTH_CLIENT_ID: cd60a7a57a1ee9d843b7b93ed34b3cac
+      AUTH_SERVICE_ACCOUNT: orca-cloud-auth@onorca-cloud.iam.gserviceaccount.com
+      AUTH_CLOUDSQL_INSTANCE: onorca-cloud:us-central1:orca-cloud-auth-db
+      AUTH_MIN_INSTANCES: 1
+      AUTH_MAX_INSTANCES: 2
+      AUTH_CPU: 1
+      AUTH_MEMORY: 512Mi
+      REPOSITORY_ID: orca-cloud
+      IMAGE_NAME: auth
+      GITHUB_SMOKE_REPOSITORY: stablyai/orca
+      GITHUB_SMOKE_REPOSITORY_ID: "1183888342"
+      GITHUB_SMOKE_OWNER_ID: "127256420"
+      GITHUB_SMOKE_WORKFLOW_REF: stablyai/orca/.github/workflows/cloud-deploy-production.yml@refs/heads/main
+      GITHUB_SMOKE_REF: refs/heads/main
+      GITHUB_SMOKE_ENVIRONMENT: production
+      GITHUB_SMOKE_EVENT_NAME: workflow_dispatch
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require production app deploy identity
+        shell: bash
+        run: |
+          test -n "${GCP_WORKLOAD_IDENTITY_PROVIDER}" || { echo "PRODUCTION_GCP_APP_WORKLOAD_IDENTITY_PROVIDER is required" >&2; exit 1; }
+          test -n "${GCP_DEPLOY_SERVICE_ACCOUNT}" || { echo "PRODUCTION_GCP_APP_DEPLOY_SERVICE_ACCOUNT is required" >&2; exit 1; }
+          test -n "${GCP_REGION}" || { echo "PRODUCTION_GCP_REGION is required" >&2; exit 1; }
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Configure Docker auth
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push image
+        run: |
+          IMAGE_TAG="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${REPOSITORY_ID}/${IMAGE_NAME}:sha-${GITHUB_SHA}"
+          docker build -f apps/auth/Dockerfile -t "${IMAGE_TAG}" .
+          docker push "${IMAGE_TAG}"
+          DIGEST="$(gcloud artifacts docker images describe "${IMAGE_TAG}" --format='value(image_summary.digest)')"
+          if [[ ! "${DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Artifact Registry returned an invalid image digest" >&2
+            exit 1
+          fi
+          IMAGE="${IMAGE_TAG%:*}@${DIGEST}"
+          echo "IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Deploy candidate, promote, and verify
+        run: |
+          node dev/scripts/deploy-auth-cloud-run.mjs \
+            --project "${GCP_PROJECT_ID}" \
+            --region "${GCP_REGION}" \
+            --service "${SERVICE_NAME}" \
+            --image "${IMAGE}" \
+            --release-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA}" \
+            --public-url "${AUTH_BASE_URL}" \
+            --desktop-client-id "${DESKTOP_CLIENT_ID}" \
+            --share-client-id "${SHARE_CLIENT_ID}" \
+            --share-redirect-uris "${SHARE_REDIRECT_URIS}" \
+            --propelauth-auth-url "${PROPELAUTH_AUTH_URL}" \
+            --propelauth-client-id "${PROPELAUTH_CLIENT_ID}" \
+            --service-account "${AUTH_SERVICE_ACCOUNT}" \
+            --cloudsql-instance "${AUTH_CLOUDSQL_INSTANCE}" \
+            --min-instances "${AUTH_MIN_INSTANCES}" \
+            --max-instances "${AUTH_MAX_INSTANCES}" \
+            --cpu "${AUTH_CPU}" \
+            --memory "${AUTH_MEMORY}" \
+            --github-smoke-repository "${GITHUB_SMOKE_REPOSITORY}" \
+            --github-smoke-repository-id "${GITHUB_SMOKE_REPOSITORY_ID}" \
+            --github-smoke-owner-id "${GITHUB_SMOKE_OWNER_ID}" \
+            --github-smoke-workflow-ref "${GITHUB_SMOKE_WORKFLOW_REF}" \
+            --github-smoke-ref "${GITHUB_SMOKE_REF}" \
+            --github-smoke-environment "${GITHUB_SMOKE_ENVIRONMENT}" \
+            --github-smoke-event-name "${GITHUB_SMOKE_EVENT_NAME}"

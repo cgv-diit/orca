@@ -1,0 +1,37 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    env_file:
+      - ../.env.local.generated
+      # Optional secrets/overrides; survives `pnpm dev:init` regenerating the
+      # file above. Later entries win, so real values here override generated.
+      - path: ../.env
+        required: false
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    volumes:
+      - ../.local:/app/.local
+
+  auth:
+    build:
+      context: ..
+      dockerfile: apps/auth/Dockerfile
+    env_file:
+      - ../.env.local.generated
+      # PROPELAUTH_* live in .env (gitignored). With them set, auth runs in
+      # PropelAuth mode; without them it falls back to the dev IdP.
+      - path: ../.env
+        required: false
+    environment:
+      # Fixed port so the generated per-worktree api PORT never collides;
+      # loopback public URL keeps the dev IdP's non-loopback guard happy.
+      PORT: "8787"
+      ORCA_CLOUD_PUBLIC_URL: "http://127.0.0.1:8787"
+      ORCA_CLOUD_DATA_DIR: /app/.local/auth
+    ports:
+      - "8787:8787"
+    volumes:
+      - ../.local:/app/.local
+

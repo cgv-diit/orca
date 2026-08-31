@@ -1,0 +1,55 @@
+name: Mint Skill Physical Host Staging Credential
+
+on:
+  workflow_dispatch:
+    inputs:
+      public-key:
+        description: Base64-encoded one-time RSA-3072 SPKI public key
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+defaults:
+  run:
+    working-directory: cloud
+
+jobs:
+  encrypt-owner-token:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2204
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Exchange exact GitHub identity and encrypt owner token
+        env:
+          PUBLIC_KEY: ${{ inputs.public-key }}
+          OUTPUT_PATH: ${{ runner.temp }}/skill-physical-host-owner-token.json
+        run: >-
+          node dev/scripts/encrypt-github-smoke-owner-token.mjs
+          --auth-origin https://auth-staging.onorca.dev
+          --public-key "${PUBLIC_KEY}"
+          --output "${OUTPUT_PATH}"
+
+      - name: Upload encrypted one-time envelope
+        uses: actions/upload-artifact@v4
+        with:
+          name: skill-physical-host-token-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/skill-physical-host-owner-token.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Remove encrypted envelope from the runner
+        if: ${{ always() }}
+        env:
+          OUTPUT_PATH: ${{ runner.temp }}/skill-physical-host-owner-token.json
+        run: >-
+          node -e "require('node:fs').rmSync(process.env.OUTPUT_PATH, { force: true })"

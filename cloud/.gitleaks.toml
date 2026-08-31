@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Reviewed public client IDs and explicit Relay test key"
+regexTarget = "secret"
+regexes = [
+  '''^95eacdd000a859afe01ba29b7fc12102$''',
+  '''^cd60a7a57a1ee9d843b7b93ed34b3cac$''',
+  '''^test-assignment-key-with-at-least-32-bytes$'''
+]

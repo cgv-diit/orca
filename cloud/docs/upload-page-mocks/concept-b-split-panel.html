@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orca Share — Concept B: Split Panel</title>
+<!--
+  CONCEPT B — "Split Panel"
+  Two working panes (left drop/preview, right form → result), built to read like
+  the Orca desktop app in dark mode: quiet monochrome, hairline borders, Geist +
+  SF Mono, real .dark tokens from main.css. Slim app top bar + one minimal footer
+  line — no marketing hero/grid/footer. No "Staging", no upload token.
+  Collapses to one column under 760px.
+-->
+<style>
+:root{
+  color-scheme:dark;
+  --background:#0a0a0a;--foreground:#fafafa;--card:#171717;--card-foreground:#fafafa;--popover:#171717;
+  --primary:#e5e5e5;--primary-foreground:#171717;--secondary:#262626;--secondary-foreground:#fafafa;
+  --muted:#262626;--muted-foreground:#a1a1a1;--accent:#404040;--accent-foreground:#fafafa;
+  --border:rgb(255 255 255 / 0.07);--input:rgb(255 255 255 / 0.15);--ring:#737373;--success:#4ade80;
+  --radius:0.625rem;--radius-sm:calc(var(--radius)*0.6);--radius-md:calc(var(--radius)*0.8);--radius-lg:var(--radius);
+  --font-sans:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --font-mono:"SF Mono",SFMono-Regular,ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{min-height:100%;margin:0}
+body{background:var(--background);color:var(--foreground);font-family:var(--font-sans);letter-spacing:.01em;-webkit-font-smoothing:antialiased;font-size:14px;display:flex;flex-direction:column;min-height:100vh}
+a{color:inherit;text-decoration:none}
+
+.topbar{position:sticky;top:0;z-index:50;height:48px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--background) 88%,transparent);backdrop-filter:blur(12px)}
+.topbar-in{max-width:1080px;margin:0 auto;height:100%;padding:0 18px;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.brand{display:flex;align-items:center;gap:8px}
+.brand .mark{display:grid;place-items:center;width:20px;height:20px;border-radius:var(--radius-sm);background:var(--primary);color:var(--primary-foreground);font-weight:700;font-size:11px}
+.brand .word{font-weight:600;font-size:13px;letter-spacing:.01em}
+.brand .sub{font-size:13px;color:var(--muted-foreground);margin-left:2px}
+.topnav{display:flex;align-items:center;gap:4px}
+.topnav a.lk{display:inline-flex;align-items:center;height:28px;padding:0 9px;border-radius:var(--radius-sm);font-size:13px;color:var(--muted-foreground)}
+.topnav a.lk:hover{background:var(--accent);color:var(--foreground)}
+.topnav a.ico{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--radius-sm);color:var(--muted-foreground)}
+.topnav a.ico:hover{background:var(--accent);color:var(--foreground)}.topnav a.ico svg{width:16px;height:16px}
+.topnav .div{width:1px;height:18px;background:var(--border);margin:0 5px}
+.seg{display:inline-flex;padding:2px;gap:2px;background:var(--secondary);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.seg button{height:24px;padding:0 10px;border:0;background:transparent;color:var(--muted-foreground);font:inherit;font-size:12px;font-weight:500;border-radius:calc(var(--radius-sm) - 2px);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--foreground)}
+
+.main{flex:1;width:100%}
+.content{width:min(880px,100%);margin:0 auto;padding:36px 24px 52px}
+.pagehead{margin-bottom:20px}
+.eyebrow{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-foreground);margin:0 0 6px}
+.title{font-size:18px;font-weight:600;margin:0;line-height:1.3}
+
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 312px;gap:16px;align-items:start}
+.pane{border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--card)}
+
+.dropzone{display:grid;place-items:center;min-height:284px;padding:28px;cursor:pointer;border-radius:var(--radius-lg);transition:box-shadow .15s,background .15s}
+.dropzone:hover{background:color-mix(in srgb,#fff 2%,var(--card))}
+.dropzone[data-active="true"]{box-shadow:inset 0 0 0 1px var(--ring),0 0 0 3px color-mix(in srgb,var(--ring) 50%,transparent)}
+.drop-inner{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px}
+.drop-badge{display:grid;place-items:center;width:44px;height:44px;border-radius:var(--radius-md);background:var(--secondary);color:var(--muted-foreground)}
+.drop-badge svg{width:22px;height:22px}
+.drop-primary{font-size:13px;font-weight:500}.drop-primary .link{text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--muted-foreground)}
+.drop-meta{font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground)}
+
+.preview{padding:22px}
+.preview-top{display:flex;align-items:center;gap:14px}
+.ext{display:grid;place-items:center;width:46px;height:46px;flex:none;border:1px solid var(--border);border-radius:var(--radius-md);font-family:var(--font-mono);font-size:11px;font-weight:500;color:var(--muted-foreground)}
+.preview .fname{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.preview .fsub{font-family:var(--font-mono);font-size:12px;color:var(--muted-foreground);margin-top:3px}
+.spec{margin-top:20px;border-top:1px solid var(--border);padding-top:18px;display:grid;grid-template-columns:1fr 1fr;gap:16px 24px}
+.spec div{font-size:12px;color:var(--muted-foreground)}
+.spec b{display:block;font-family:var(--font-mono);font-weight:500;color:var(--foreground);margin-top:4px}
+.noticeline{margin-top:18px;display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--muted-foreground);line-height:1.45}
+.noticeline svg{flex:none;width:14px;height:14px;margin-top:1px}
+
+.formpane{padding:16px}
+.field{display:flex;flex-direction:column;gap:7px;margin-bottom:16px}
+label{font-size:13px;font-weight:500}
+input[type=text]{height:36px;width:100%;border:1px solid var(--input);border-radius:var(--radius-md);padding:0 12px;background:rgb(255 255 255 / .03);color:var(--foreground);font:inherit;font-size:13px;letter-spacing:.01em;transition:border-color .12s,box-shadow .12s}
+input::placeholder{color:color-mix(in srgb,var(--muted-foreground) 60%,transparent)}
+input:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 50%,transparent)}
+.btn{height:36px;border:1px solid transparent;border-radius:var(--radius-md);padding:0 16px;font:inherit;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .12s,border-color .12s,opacity .12s;white-space:nowrap}
+.btn-block{width:100%}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}.btn-primary:hover{background:#fff}
+.btn-ghost{background:transparent;color:var(--foreground)}.btn-ghost:hover{background:var(--accent)}
+.btn-outline{background:transparent;border-color:var(--border);color:var(--foreground)}.btn-outline:hover{background:var(--accent);border-color:color-mix(in srgb,var(--muted-foreground) 35%,var(--border))}
+.status{min-height:18px;margin-top:12px;font-size:12px;color:var(--muted-foreground)}
+
+.result-head{display:flex;align-items:center;gap:8px;margin-bottom:16px;padding:2px 2px 0}
+.result-head .check{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:color-mix(in srgb,var(--success) 14%,transparent);color:var(--success)}
+.result-head .check svg{width:11px;height:11px}
+.result-head .t{font-size:13px;font-weight:600}
+.linklabel{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-foreground);margin-bottom:7px}
+.linkrow{display:flex;gap:6px}
+.linkbox{flex:1;min-width:0;display:flex;align-items:center;height:36px;padding:0 12px;border:1px solid var(--input);border-radius:var(--radius-md);background:var(--secondary);font-family:var(--font-mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.copybtn{flex:none;padding:0 12px}
+.kv{margin-top:18px;border-top:1px solid var(--border);padding-top:16px;display:flex;flex-direction:column;gap:11px}
+.kv div{display:flex;justify-content:space-between;font-size:12px;color:var(--muted-foreground)}
+.kv b{font-family:var(--font-mono);font-weight:500;color:var(--foreground)}
+
+.hide{display:none!important}
+@media (max-width:760px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="https://onorca.dev"><span class="mark">O</span><span class="word">Orca</span><span class="sub">Share</span></a>
+    <nav class="topnav">
+      <a class="lk" href="https://onorca.dev/docs">Docs</a>
+      <a class="ico" href="https://github.com/stablyai/orca" aria-label="GitHub"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.5 11.5 0 0 1 12 5.803c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.371.823 1.102.823 2.222 0 1.606-.014 2.898-.014 3.293 0 .322.216.694.825.576C20.565 22.092 24 17.595 24 12.297c0-6.627-5.373-12-12-12"/></svg></a>
+      <span class="div"></span>
+      <div class="seg" aria-label="Preview state">
+        <button id="m-ready" aria-pressed="true">Ready</button>
+        <button id="m-done" aria-pressed="false">Shared</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<main class="main">
+  <div class="content">
+    <div class="pagehead">
+      <p class="eyebrow">New artifact</p>
+      <h1 class="title">Create a share link</h1>
+    </div>
+
+    <div class="grid">
+      <!-- LEFT -->
+      <section class="pane">
+        <label class="dropzone" id="dropzone" data-active="false">
+          <span class="drop-inner">
+            <span class="drop-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg></span>
+            <span class="drop-primary">Drop a file here, or <span class="link">browse</span></span>
+            <span class="drop-meta">.html .htm .md .markdown · up to 2 MiB</span>
+          </span>
+        </label>
+
+        <div class="preview hide" id="preview">
+          <div class="preview-top">
+            <span class="ext">HTML</span>
+            <div style="min-width:0">
+              <div class="fname">quarterly-report.html</div>
+              <div class="fsub">selected from your device</div>
+            </div>
+          </div>
+          <div class="spec">
+            <div>Type<b>text/html</b></div>
+            <div>Size<b>186 KiB</b></div>
+            <div>Extension<b>.html</b></div>
+            <div>Visibility<b>public link</b></div>
+          </div>
+          <div class="noticeline">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
+            <span>The file is not rendered here. It opens only on its public viewer link.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT -->
+      <aside class="pane formpane">
+        <form id="form" onsubmit="return false">
+          <div class="field">
+            <label for="title">Title</label>
+            <input id="title" type="text" placeholder="Uses the file name by default" value="Quarterly report">
+          </div>
+          <button class="btn btn-primary btn-block" id="share" type="button">Create share link</button>
+          <button class="btn btn-ghost btn-block" id="clear" type="button" style="margin-top:8px">Clear</button>
+          <div class="status" id="status" role="status" aria-live="polite"></div>
+        </form>
+
+        <div class="hide" id="resultblock">
+          <div class="result-head">
+            <span class="check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+            <span class="t">Share link ready</span>
+          </div>
+          <div class="linklabel">Public viewer link</div>
+          <div class="linkrow">
+            <div class="linkbox">https://onorca.dev/a/k7m2qp</div>
+            <button class="btn btn-outline copybtn" id="copy" type="button">Copy</button>
+          </div>
+          <div class="kv">
+            <div><span>Title</span><b>Quarterly report</b></div>
+            <div><span>Slug</span><b>k7m2qp</b></div>
+            <div><span>Expires</span><b>in 7 days</b></div>
+          </div>
+          <button class="btn btn-primary btn-block" id="another" type="button" style="margin-top:18px">Upload another</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const q=s=>document.querySelector(s);
+  const mReady=q('#m-ready'),mDone=q('#m-done');
+  function setLeft(showPreview){q('#dropzone').classList.toggle('hide',showPreview);q('#preview').classList.toggle('hide',!showPreview);}
+  function show(state){
+    const isDone=state==='done';
+    q('#form').classList.toggle('hide',isDone);
+    q('#resultblock').classList.toggle('hide',!isDone);
+    if(isDone) setLeft(true);
+    mDone.setAttribute('aria-pressed',String(isDone));
+    mReady.setAttribute('aria-pressed',String(!isDone));
+  }
+  mReady.addEventListener('click',()=>{show('ready');setLeft(true);});
+  mDone.addEventListener('click',()=>show('done'));
+
+  const dz=q('#dropzone');
+  dz.addEventListener('dragover',e=>{e.preventDefault();dz.dataset.active='true';});
+  dz.addEventListener('dragleave',()=>dz.dataset.active='false');
+  dz.addEventListener('drop',e=>{e.preventDefault();dz.dataset.active='false';setLeft(true);});
+  dz.addEventListener('click',e=>{e.preventDefault();setLeft(true);});
+  q('#clear').addEventListener('click',()=>setLeft(false));
+  q('#share').addEventListener('click',()=>show('done'));
+  q('#another').addEventListener('click',()=>{show('ready');setLeft(false);});
+  q('#copy').addEventListener('click',e=>{e.target.textContent='Copied';setTimeout(()=>e.target.textContent='Copy',1200);});
+})();
+</script>
+</body>
+</html>

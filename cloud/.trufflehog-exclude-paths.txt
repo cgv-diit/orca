@@ -1,0 +1,2 @@
+(^|/)cloud/apps/relay/src/postgres-idle-client-error\.test\.ts$
+(^|/)cloud/dev/scripts/drill-skill-database-migration\.test\.mjs$

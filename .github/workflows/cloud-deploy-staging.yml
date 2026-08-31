@@ -1,0 +1,337 @@
+name: Deploy Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      run-api-deploy:
+        description: Build, promote, and verify an API candidate before optional desktop smoke
+        required: true
+        default: true
+        type: boolean
+      bootstrap-skill-shape:
+        description: Allow the exact pre-skill Cloud Run shape for this deployment
+        required: true
+        default: false
+        type: boolean
+      run-skill-desktop-smoke:
+        description: Run the browser-free macOS Skill Bundle journey after deployment
+        required: true
+        default: false
+        type: boolean
+      run-skill-recovery-smoke:
+        description: Exercise generation-aware published-object recovery after deployment
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-artifacts-staging
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: cloud
+
+jobs:
+  deploy:
+    if: ${{ inputs.run-api-deploy && vars.STAGING_GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.STAGING_GCP_DEPLOY_SERVICE_ACCOUNT != '' && vars.STAGING_GCP_REGION != '' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2204
+    environment: staging
+    env:
+      ENVIRONMENT: staging
+      GCP_PROJECT_ID: onorca-cloud-staging
+      GCP_REGION: ${{ vars.STAGING_GCP_REGION }}
+      API_SERVICE_NAME: orca-cloud-api-staging
+      API_SERVICE_ACCOUNT: orca-cloud-staging-api@onorca-cloud-staging.iam.gserviceaccount.com
+      ALLOW_SKILL_SHAPE_BOOTSTRAP: ${{ inputs.bootstrap-skill-shape && 'true' || 'false' }}
+      AUTH_SERVICE_NAME: orca-cloud-auth-staging
+      API_BASE_URL: https://cloud-api-staging.onorca.dev
+      ARTIFACT_BUCKET: onorca-cloud-staging-artifacts
+      ARTIFACT_MAX_BYTES: 10485760
+      ARTIFACT_TTL_HOURS: 720
+      AUTH_BASE_URL: https://auth-staging.onorca.dev
+      CLOUDSQL_INSTANCE: onorca-cloud-staging:us-central1:orca-cloud-staging-auth-db
+      CLOUD_RUN_CPU: 1
+      CLOUD_RUN_MEMORY: 512Mi
+      CORS_ORIGINS: https://share-staging.onorca.dev
+      MAX_INSTANCES: 5
+      MIN_INSTANCES: 0
+      SHARE_BASE_URL: https://share-staging.onorca.dev
+      SHARE_CLIENT_ID: orca-share
+      SHARE_HOST_ALIASES: staging.share.onorca.dev
+      SKILLS_DATABASE_SECRET: orca-cloud-skills-database-url
+      SKILL_PACKAGE_BUCKET: onorca-cloud-staging-skill-packages
+      SKILL_PACKAGE_DOWNLOAD_ENABLED: "true"
+      SKILL_PACKAGE_DOWNLOAD_TTL_SECONDS: 300
+      SKILL_PACKAGE_FINALIZE_CONCURRENCY: 2
+      SKILL_PACKAGE_MAX_COMPRESSED_BYTES: 41943040
+      SKILL_PACKAGE_MAX_PACKAGES_PER_TENANT: 1000
+      SKILL_PACKAGE_MAX_PENDING_UPLOADS_PER_USER: 4
+      SKILL_PACKAGE_MAX_STORED_BYTES_PER_TENANT: 2147483648
+      SKILL_PACKAGE_UPLOAD_ENABLED: "true"
+      SKILL_PACKAGE_UPLOAD_TTL_SECONDS: 900
+      SKILL_REMOTE_INSTALL_ENABLED: "true"
+      SKILL_SHARING_ENABLED: "true"
+      USERCONTENT_BASE_URL: https://content-staging.orcausercontent.dev
+      REPOSITORY_ID: orca-cloud
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.STAGING_GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.STAGING_GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Configure Docker auth
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push immutable API image
+        shell: bash
+        run: |
+          IMAGE_REPOSITORY="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${REPOSITORY_ID}/api"
+          API_IMAGE_TAG="${IMAGE_REPOSITORY}:sha-${GITHUB_SHA}"
+          docker build -f apps/api/Dockerfile -t "${API_IMAGE_TAG}" .
+          docker push "${API_IMAGE_TAG}"
+          API_DIGEST="$(gcloud artifacts docker images describe "${API_IMAGE_TAG}" --format='value(image_summary.digest)')"
+          if [[ ! "${API_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Artifact Registry did not return an immutable API digest." >&2
+            exit 1
+          fi
+          API_IMAGE="${IMAGE_REPOSITORY}@${API_DIGEST}"
+          echo "API_IMAGE=${API_IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Verify serving auth dependency
+        shell: bash
+        run: |
+          AUTH_SERVICE_JSON="$(gcloud run services describe "${AUTH_SERVICE_NAME}" \
+            --project "${GCP_PROJECT_ID}" \
+            --region "${GCP_REGION}" \
+            --format=json)"
+          AUTH_REVISION="$(jq -r '[.status.traffic[] | select((.percent // 0) > 0)]
+            | if length == 1 and .[0].percent == 100 then .[0].revisionName else empty end' <<< "${AUTH_SERVICE_JSON}")"
+          test -n "${AUTH_REVISION}"
+          AUTH_REVISION_JSON="$(gcloud run revisions describe "${AUTH_REVISION}" \
+            --project "${GCP_PROJECT_ID}" \
+            --region "${GCP_REGION}" \
+            --format=json)"
+          if ! jq -e --arg client "${SHARE_CLIENT_ID}" --arg redirect "${SHARE_BASE_URL}/" '
+            (([.spec.containers[0].env[]? | select(.name == "ORCA_CLOUD_SHARE_CLIENT_ID") | .value][0] // "") == $client) and
+            (([.spec.containers[0].env[]? | select(.name == "ORCA_CLOUD_SHARE_REDIRECT_URIS") | .value][0] // "")
+              | split(",") | map(gsub("^\\s+|\\s+$"; "")) | index($redirect) != null)
+          ' <<< "${AUTH_REVISION_JSON}" >/dev/null; then
+            echo "Serving auth revision is not configured for the Orca Share client and redirect URI." >&2
+            exit 1
+          fi
+          curl --fail --show-error --silent "${AUTH_BASE_URL}/health" >/dev/null
+          curl --fail --show-error --silent "${AUTH_BASE_URL}/.well-known/jwks.json" >/dev/null
+
+      - name: Deploy API candidate, promote, and verify
+        run: |
+          node dev/scripts/deploy-staging-artifact-api.mjs \
+            --project "${GCP_PROJECT_ID}" \
+            --region "${GCP_REGION}" \
+            --service "${API_SERVICE_NAME}" \
+            --image "${API_IMAGE}" \
+            --api-origin "${API_BASE_URL}" \
+            --allow-skill-shape-bootstrap "${ALLOW_SKILL_SHAPE_BOOTSTRAP}" \
+            --artifact-bucket "${ARTIFACT_BUCKET}" \
+            --artifact-max-bytes "${ARTIFACT_MAX_BYTES}" \
+            --artifact-ttl-hours "${ARTIFACT_TTL_HOURS}" \
+            --auth-origin "${AUTH_BASE_URL}" \
+            --cloud-run-cpu "${CLOUD_RUN_CPU}" \
+            --cloud-run-memory "${CLOUD_RUN_MEMORY}" \
+            --cloudsql-instance "${CLOUDSQL_INSTANCE}" \
+            --cors-origins "${CORS_ORIGINS}" \
+            --environment "${ENVIRONMENT}" \
+            --max-instances "${MAX_INSTANCES}" \
+            --min-instances "${MIN_INSTANCES}" \
+            --service-account "${API_SERVICE_ACCOUNT}" \
+            --share-origin "${SHARE_BASE_URL}" \
+            --share-client-id "${SHARE_CLIENT_ID}" \
+            --share-host-aliases "${SHARE_HOST_ALIASES}" \
+            --skill-package-bucket "${SKILL_PACKAGE_BUCKET}" \
+            --skill-package-download-enabled "${SKILL_PACKAGE_DOWNLOAD_ENABLED}" \
+            --skill-package-download-ttl-seconds "${SKILL_PACKAGE_DOWNLOAD_TTL_SECONDS}" \
+            --skill-package-finalize-concurrency "${SKILL_PACKAGE_FINALIZE_CONCURRENCY}" \
+            --skill-package-max-compressed-bytes "${SKILL_PACKAGE_MAX_COMPRESSED_BYTES}" \
+            --skill-package-max-packages-per-tenant "${SKILL_PACKAGE_MAX_PACKAGES_PER_TENANT}" \
+            --skill-package-max-pending-uploads-per-user "${SKILL_PACKAGE_MAX_PENDING_UPLOADS_PER_USER}" \
+            --skill-package-max-stored-bytes-per-tenant "${SKILL_PACKAGE_MAX_STORED_BYTES_PER_TENANT}" \
+            --skill-package-upload-enabled "${SKILL_PACKAGE_UPLOAD_ENABLED}" \
+            --skill-package-upload-ttl-seconds "${SKILL_PACKAGE_UPLOAD_TTL_SECONDS}" \
+            --skill-remote-install-enabled "${SKILL_REMOTE_INSTALL_ENABLED}" \
+            --skill-sharing-enabled "${SKILL_SHARING_ENABLED}" \
+            --skills-database-secret "${SKILLS_DATABASE_SECRET}" \
+            --usercontent-origin "${USERCONTENT_BASE_URL}"
+
+      - name: Update aggregate skill storage monitor image
+        shell: bash
+        run: |
+          MONITOR_JOB="orca-cloud-staging-skill-storage-monitor"
+          if gcloud run jobs describe "${MONITOR_JOB}" \
+            --project "${GCP_PROJECT_ID}" --region "${GCP_REGION}" >/dev/null 2>&1; then
+            gcloud run jobs update "${MONITOR_JOB}" \
+              --project "${GCP_PROJECT_ID}" \
+              --region "${GCP_REGION}" \
+              --image "${API_IMAGE}" \
+              --quiet
+          fi
+
+  skill-desktop-smoke:
+    if: ${{ always() && inputs.run-skill-desktop-smoke && (needs.deploy.result == 'success' || (!inputs.run-api-deploy && needs.deploy.result == 'skipped')) }}
+    needs: deploy
+    # Blacksmith's cheapest Mac is 6 vCPU. This smoke is rare and opt-in;
+    # GitHub macos-15 (3-core) is smaller and cheaper for it.
+    runs-on: macos-15
+    timeout-minutes: 30
+    environment: staging
+    steps:
+      - name: Check out trusted Cloud smoke runner
+        uses: actions/checkout@v4
+
+      - name: Check out reviewed Orca candidate
+        uses: actions/checkout@v4
+        with:
+          repository: stablyai/orca
+          ref: 38012f06c1111201d2f2c4dd4792d1fb57010da5
+          path: orca
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: cloud/package.json
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Orca dependencies
+        working-directory: orca
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Orca for E2E
+        working-directory: orca
+        env:
+          VITE_EXPOSE_STORE: 'true'
+        run: pnpm exec electron-vite build --mode e2e
+
+      - name: Run noninteractive macOS Skill Bundle journey
+        run: >-
+          node dev/scripts/orca-skill-desktop-smoke.mjs
+          --orca-directory ../orca
+          --auth-origin https://auth-staging.onorca.dev
+
+      - name: Upload Playwright failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skill-desktop-smoke-failure
+          path: orca/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  skill-recovery-smoke:
+    if: ${{ always() && inputs.run-skill-recovery-smoke && (needs.deploy.result == 'success' || (!inputs.run-api-deploy && needs.deploy.result == 'skipped')) }}
+    needs: deploy
+    runs-on: blacksmith-2vcpu-ubuntu-2204
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.STAGING_GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.STAGING_GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set recovery state path
+        run: echo "RECOVERY_STATE_FILE=${RUNNER_TEMP}/skill-recovery-smoke.json" >> "${GITHUB_ENV}"
+
+      - name: Require an awake database and resolve the immutable serving image
+        shell: bash
+        run: |
+          SQL_JSON="$(gcloud sql instances describe orca-cloud-staging-auth-db \
+            --project onorca-cloud-staging --format=json)"
+          jq -e '.settings.activationPolicy == "ALWAYS" and .state == "RUNNABLE"' \
+            <<< "${SQL_JSON}" >/dev/null || {
+              echo "Wake staging through Power Relay Staging before the recovery smoke." >&2
+              exit 1
+            }
+          SERVICE_JSON="$(gcloud run services describe orca-cloud-api-staging \
+            --project onorca-cloud-staging --region us-central1 --format=json)"
+          REVISION="$(jq -r '[.status.traffic[] | select((.percent // 0) > 0)]
+            | if length == 1 and .[0].percent == 100 then .[0].revisionName else empty end' \
+            <<< "${SERVICE_JSON}")"
+          test -n "${REVISION}"
+          IMAGE="$(gcloud run revisions describe "${REVISION}" \
+            --project onorca-cloud-staging --region us-central1 \
+            --format='value(spec.containers[0].image)')"
+          [[ "${IMAGE}" =~ ^us-central1-docker\.pkg\.dev/onorca-cloud-staging/[a-z0-9-]+/[a-z0-9-]+@sha256:[a-f0-9]{64}$ ]]
+          echo "RECOVERY_IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+
+      - id: prepare
+        name: Publish an isolated recovery probe
+        run: >-
+          node dev/scripts/smoke-skill-object-recovery.mjs prepare
+          --api-origin https://cloud-api-staging.onorca.dev
+          --auth-origin https://auth-staging.onorca.dev
+          --state-file "${RECOVERY_STATE_FILE}"
+
+      - id: recovery
+        name: Soft-delete, restore, and repoint the exact generation
+        shell: bash
+        run: |
+          PACKAGE_ID="$(jq -r '.packageId' "${RECOVERY_STATE_FILE}")"
+          VERSION_ID="$(jq -r '.versionId' "${RECOVERY_STATE_FILE}")"
+          [[ "${PACKAGE_ID}" =~ ^[A-Za-z0-9_-]{1,128}$ ]]
+          [[ "${VERSION_ID}" =~ ^[A-Za-z0-9_-]{1,128}$ ]]
+          node dev/scripts/run-skill-recovery-job.mjs \
+            --project onorca-cloud-staging \
+            --region us-central1 \
+            --job "orca-skill-recovery-staging-${GITHUB_RUN_ID}" \
+            --image "${RECOVERY_IMAGE}" \
+            --service-account orca-cloud-staging-api@onorca-cloud-staging.iam.gserviceaccount.com \
+            --cloudsql-instance onorca-cloud-staging:us-central1:orca-cloud-staging-auth-db \
+            --database-secret orca-cloud-skills-database-url \
+            --bucket onorca-cloud-staging-skill-packages \
+            --package-id "${PACKAGE_ID}" \
+            --version-id "${VERSION_ID}" \
+            --mode apply \
+            --exercise-staging true \
+            --confirmation DELETE_AND_RESTORE_STAGING_SKILL_OBJECT
+
+      - name: Verify the recovered bearer download and delete the probe
+        run: >-
+          node dev/scripts/smoke-skill-object-recovery.mjs verify
+          --api-origin https://cloud-api-staging.onorca.dev
+          --auth-origin https://auth-staging.onorca.dev
+          --state-file "${RECOVERY_STATE_FILE}"
+
+      - name: Clean up any published recovery probe
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          if [[ -f "${RECOVERY_STATE_FILE}" ]]; then
+            node dev/scripts/smoke-skill-object-recovery.mjs cleanup \
+              --api-origin https://cloud-api-staging.onorca.dev \
+              --auth-origin https://auth-staging.onorca.dev \
+              --state-file "${RECOVERY_STATE_FILE}"
+          fi
