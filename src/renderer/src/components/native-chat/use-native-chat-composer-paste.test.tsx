@@ -356,7 +356,7 @@ describe('useNativeChatComposerPaste', () => {
     expect(store.chips[0]).toMatchObject({ path: '/tmp/orca-paste-2.png', pending: false })
   })
 
-  it('keeps the thumbnail probe desktop-only for paired web', async () => {
+  it('keeps the thumbnail probe available for paired web', async () => {
     ;(window as unknown as { __ORCA_WEB_CLIENT__?: boolean }).__ORCA_WEB_CLIENT__ = true
     mocks.readClipboardImageThumbnail.mockResolvedValue({
       dataUrl: 'data:image/png;base64,AAA',
@@ -372,7 +372,7 @@ describe('useNativeChatComposerPaste', () => {
       probe.latest().pasteFromClipboard()
     })
 
-    expect(mocks.readClipboardImageThumbnail).not.toHaveBeenCalled()
+    expect(mocks.readClipboardImageThumbnail).toHaveBeenCalledOnce()
     expect(mocks.saveClipboardImageAsTempFile).toHaveBeenCalledOnce()
   })
 

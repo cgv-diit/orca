@@ -1,7 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { translate } from '@/i18n/i18n'
 import { extractIpcErrorMessage } from '@/lib/ipc-error'
-import { isWebClientLocation } from '@/lib/web-client-location'
 import type { AgentType } from '../../../../shared/agent-status-types'
 import { getAgentImageHandling } from './native-chat-image-paste'
 import { NATIVE_CHAT_CONTEXT_PASTE_MAX_BYTES } from './native-chat-composer-target'
@@ -115,7 +114,7 @@ export function useNativeChatComposerPaste({
   disabledRef.current = disabled
   const acceptsImages = getAgentImageHandling(agent) === 'attachment'
   const canReadClipboardImageThumbnail =
-    !isWebClientLocation() && typeof window.api.ui.readClipboardImageThumbnail === 'function'
+    typeof window.api.ui.readClipboardImageThumbnail === 'function'
 
   // Distinguishes 'empty' (no image on the clipboard — text may fall through)
   // from 'failed' (save errored — the flow must stop and say why).
