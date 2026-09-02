@@ -148,7 +148,7 @@ export function NativeChatStructuredSession(props: {
             onLinkClick={fileLinkClick}
             allowFileUriLinks={fileLinkClick !== undefined}
             runtimeContext={imageRuntimeContext}
-            imagePreviewMode="all"
+            imagePreviewMode={props.agent === 'codex' ? 'all' : 'none'}
           />
         )}
       </div>
