@@ -13,8 +13,7 @@ export type UiWindowApi = {
     connectionId?: string | null
     runtimeEnvironmentId?: string | null
   }) => Promise<string | null>
-  /** Desktop-only clipboard probe; paired web keeps its pre-thumbnail behavior. */
-  readClipboardImageThumbnail?: () => Promise<ClipboardImageThumbnail | null>
+  readClipboardImageThumbnail: () => Promise<ClipboardImageThumbnail | null>
   writeClipboardText: (text: string) => Promise<void>
   writeTerminalClipboardText: (text: string) => Promise<void>
   writeSelectionClipboardText: (text: string) => Promise<void>

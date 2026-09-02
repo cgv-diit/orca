@@ -378,6 +378,7 @@ export function NativeChatResolvedView({
             allowFileUriLinks={fileLinkContext !== null}
             failedDeliveryMessageIds={failedLaunchPromptMessageIds}
             runtimeContext={imageRuntimeContext}
+            imagePreviewMode="pending"
           />
         )}
       </div>
