@@ -275,9 +275,6 @@ export const TerminalOverlaySlot = memo(function TerminalOverlaySlot({
       onFocusCapture={focusGroup}
     >
       {terminalPane}
-      {/* The chat/terminal toggle now lives in the pane header's action cluster
-          (TerminalPaneHeaderOverlay), beside split/close — not as a separate
-          floating overlay. */}
     </div>
   )
 })
