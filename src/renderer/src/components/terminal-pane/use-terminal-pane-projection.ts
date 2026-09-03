@@ -34,22 +34,26 @@ export function useTerminalPaneProjection(controller: TerminalPaneMobileControll
     isChatViewMode,
     isVisible,
     managerRef,
+    nativeChatEnabled,
     paneTitles,
     paneTransportsRef,
     resolveTitleAgentForLeaf,
+    setTabViewMode,
     setTerminalError,
     setTerminalErrorsByPaneId,
     settings,
     shouldMeasureHiddenStartup,
     structuredSessionAgent,
     structuredSessionId,
+    switchNativeChatToTerminal,
     tabId,
     sshReconnectOwnsTerminalErrors,
     systemPrefersDark,
     tabAgentTypeByLeaf,
     terminalError,
     terminalErrorsByPaneId,
-    terminalTab
+    terminalTab,
+    unifiedTabId
   } = controller
   const effectiveAppearance = settings
     ? resolveEffectiveTerminalAppearance(settings, systemPrefersDark)
@@ -157,6 +161,20 @@ export function useTerminalPaneProjection(controller: TerminalPaneMobileControll
   const activePaneIsChatLeaf = Boolean(
     isChatViewMode && activePane?.leafId && activePane.leafId === chatLeafId
   )
+  // Already-chat panes must stay toggleable back to terminal even when eligibility can't be
+  // resolved (e.g. after a restart with no live agent identity yet).
+  const activePaneCanToggleChat =
+    (nativeChatEnabled && activePaneIsChatLeaf) || isChatEligibleForLeaf(activePane?.leafId ?? null)
+  const handleToggleNativeChat = (): void => {
+    if (!unifiedTabId) {
+      return
+    }
+    if (activePaneIsChatLeaf) {
+      switchNativeChatToTerminal()
+      return
+    }
+    setTabViewMode(unifiedTabId, 'chat')
+  }
   const resolveAgentForLeaf = (leafId: string | null): string | null => {
     const detectedAgent = leafId ? (tabAgentTypeByLeaf[leafId] ?? null) : null
     if (detectedAgent) {
@@ -202,6 +220,8 @@ export function useTerminalPaneProjection(controller: TerminalPaneMobileControll
     chatPaneDispatchStatus,
     chatPaneOwnsTabWideLaunchDraft,
     activePaneIsChatLeaf,
+    activePaneCanToggleChat,
+    handleToggleNativeChat,
     resolveAgentForLeaf,
     activePaneCanContinueInNewSession,
     contextMenuCanContinueInNewSession
